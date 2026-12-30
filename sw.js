@@ -9,7 +9,7 @@
  */
 "use strict";
 
-var VERSION = "ft-3.3.0";
+var VERSION = "ft-4.0.0";
 var SHELL = [
   "./",
   "./index.html",

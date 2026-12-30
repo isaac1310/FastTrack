@@ -6,10 +6,9 @@ device and leaves it only through a JSON export you trigger yourself.
 
 ## What it does
 
-- **Fasting timer** with 16:8 / 18:6 / 20:4 / custom / open-ended protocols, and
-  a live readout of what the body is doing: seven phases from the fed state to
-  72h+, each with what's happening, the fuel source, the hormonal picture, what
-  you may feel, and what helps.
+- **Fasting timer**: 16, 18, 20 hours, any other length, or no goal, on one time
+  axis with what went into your body and how long each thing is felt.
+- **What the body feels now**: five stages, one colour each, drawn on a figure.
 - **Weight tracking** with daily-optional weigh-ins and a smoothed trend line.
 - **Body measurements** (waist + thigh) under a fixed protocol, used to separate
   fat loss from water and lean mass.
@@ -33,12 +32,10 @@ device and leaves it only through a JSON export you trigger yourself.
   is measurable, "clean of meat" is stated as a fact about what you ate, and
   detox claims are refused outright.
 
-  Today's intake is one tap from home (quick log) or from the day screen. To
-  log a past day, open that day — the day screen carries meals, weight,
-  training and intake for whichever date it shows, with week arrows to reach
-  earlier weeks. A past day is visibly marked, and its intake changes are
-  staged with the typed fields until you press save.
-- **An Ayurvedic lens**, in its own clearly-labelled card. Doshas, agni, and
+  Logging is one tap from the first screen. Something that breaks a running
+  fast asks once: end the fast, or only log it. To log a past day, open it in
+  the diary; its changes wait for the save button.
+- **An Ayurvedic lens**, clearly labelled. Doshas, agni, and
   the tradition's view of fasting, coffee, alcohol and meat. Kept separate from
   the physiology on purpose: caffeine's half-life is a measurement, dosha
   balance is a framework, and one voice for both would misrepresent each. It
@@ -48,19 +45,19 @@ device and leaves it only through a JSON export you trigger yourself.
 
 ## Screens
 
-Home hub with hash routing, then: **היום** (six meal slots as a ruled notepad,
-weight, training, intake steppers, repeatable tags with daily-limit flags),
-**השבוע** (Sunday..Saturday, with week arrows, same store), plus fasting,
-tracking and settings. Unsaved typed input is kept per date in its own
-localStorage key, so switching day or closing the app never loses it — the
-doc itself still only changes on an explicit save.
+Three tabs. **עכשיו** is the running fast, what the body feels and what goes in;
+from it open the body figure and the items. **יומן** is one day (six meals,
+weight, training, items, tags) or its week. **מגמות** is weight, waist and thigh
+against the items week by week, with the goal; from it open a new measurement
+and everything saved. Settings sit behind the icon on the first screen.
 
-Two themes in one retro language — light is saturated ink on pastel ground,
-dark is pastel ink on deep ground, same hues in both.
+Unsaved typed input is kept per date in its own localStorage key, so switching
+day or closing the app never loses it. The document itself only changes on an
+explicit save.
 
 ## What it deliberately does not do
 
-Count calories. Intake tracking is three items, not a food diary — enough to
+Count calories. Intake tracking is four items, not a food diary — enough to
 notice that a stalled week had nine drinks in it, without the daily logging
 burden that gets abandoned by week two. The pace card reports; it doesn't
 prescribe, and the weekly table shows numbers side by side without claiming
@@ -96,11 +93,11 @@ desktop. See `CLAUDE.md` for what counts as a pass.
 
 | File | Role |
 |---|---|
-| `fast-tracker.html` | Shell and all CSS |
+| `fast-tracker.html` | Shell |
 | `app.js` | Data model, migration, pure logic (`window.FT`) |
-| `ui.js` | Render layer |
+| `ui/styles.css` | All CSS |
+| `ui/*.js` | One file per screen, plus `core.js` and `content.js` |
 | `selftest.js` | Test suite |
-| `sw.js` | Service worker: offline shell + reminders |
-| `build.mjs` | Build |
-| `DESIGN-BRIEF.md` | Design contract and hard constraints |
-| `tests/TEST-PLAN-v3.1.0.md` | Human pass |
+| `sw.js` | Service worker: offline shell and reminders |
+| `build.mjs` | Build: joins `ui/*.js` into one `deploy/ui.js` |
+| `tests/TEST-PLAN-v4.0.0.md` | Human pass |

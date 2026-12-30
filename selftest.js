@@ -1361,6 +1361,29 @@
         ? true : "stopped at v" + (r.doc && r.doc.schemaVersion);
     });
 
+    /* ================= measurements ================= */
+    group("Measurements");
+    check("a measurement with only one number keeps the other one that day", function () {
+      var ms = FT.upsertMeasure([{ date: "2026-10-05", waistCm: 90, thighCm: 57, onProtocol: true }], "2026-10-05", { waistCm: 89 }, true);
+      return ms.length === 1 && ms[0].waistCm === 89 && ms[0].thighCm === 57 ? true : JSON.stringify(ms);
+    });
+    check("a number that was not measured is null, never 0", function () {
+      var m = FT.upsertMeasure([], "2026-10-05", { thighCm: 57 }, true)[0];
+      if (m.waistCm !== null) return "waist is " + m.waistCm;
+      return FT.hasCm(m.waistCm) || FT.hasCm(0) || !FT.hasCm(57) ? "hasCm is wrong" : true;
+    });
+    check("a missing waist does not count as a drop to zero", function () {
+      var ms = [{ date: "2026-10-05", waistCm: 90, thighCm: 57, onProtocol: true }, { date: "2026-10-12", waistCm: null, thighCm: 57, onProtocol: true }];
+      if (FT.measureSeries(ms, "waistCm").length !== 1) return "null entered the series";
+      if (FT.implausibleWaistDelta(90, null)) return "null counted as an implausible jump";
+      return true;
+    });
+    check("goal progress runs from 0 to 1 and never past either end", function () {
+      var g = { targetKg: 76, date: "2026-12-01" }, ws = [{ date: "2026-10-01", kg: 80 }];
+      var a = FT.goalProgress(g, ws, 78), b = FT.goalProgress(g, ws, 82), c = FT.goalProgress(g, ws, 70);
+      return Math.abs(a - 0.5) < 0.001 && b === 0 && c === 1 ? true : [a, b, c].join();
+    });
+
     /* ================= DOM guards ================= */
     group("DOM");
     var inApp = !!document.getElementById("app") && !!document.querySelector(".wrap");
@@ -1375,13 +1398,34 @@
       if (!inApp) return skip("not running inside the app page");
       /* Must find a heading on EVERY route. Narrow selectors turn this into a
          permanent skip, which is how a font regression ships unnoticed. */
-      var el = document.querySelector(".brand") || document.querySelector(".screenTitle") ||
-               document.querySelector(".cardTitle") || document.querySelector(".tileLabel");
+      var el = document.querySelector(".screenTitle") || document.querySelector(".cardTitle");
       if (!el) return "no heading found on route '" + (view && view.route) + "' — the check has stopped exercising anything";
       var ff = getComputedStyle(el).fontFamily;
       if (!/Rubik/i.test(ff)) return "font-family is '" + ff + "' — the stack collapsed";
       if (!document.fonts.check("16px Rubik", "מדריך")) return "Rubik is loaded but has no Hebrew coverage";
       return true;
+    });
+    check("every screen draws, and nothing on it is wider than the phone", function () {
+      if (!inApp) return skip("not running inside the app page");
+      var before = location.hash, bad = [];
+      ["home", "body", "items", "trends", "measure", "records/weights", "records/measures", "records/fasts",
+       "records/goals", "records/weeks", "day", "week", "settings"].forEach(function (r) {
+        location.hash = "#/" + r;
+        try { render(); } catch (e) { bad.push(r + " threw " + e.message); return; }
+        if (!document.querySelector("#app .screenTitle, #app .brand")) bad.push(r + " drew no heading");
+        if (document.documentElement.scrollWidth > window.innerWidth) bad.push(r + " is wider than the window");
+        if (/undefined|NaN|\[object/.test(document.getElementById("app").innerText)) bad.push(r + " shows a broken value");
+      });
+      location.hash = before; render();
+      return bad.length ? bad.join("; ") : true;
+    });
+    check("links saved from the old version still open a screen", function () {
+      if (!inApp) return skip("not running inside the app page");
+      var before = location.hash, got = ["fasting", "intake", "tracking"].map(function (r) {
+        location.hash = "#/" + r; return parseHash().name;
+      }).join();
+      location.hash = before; render();
+      return eq(got, "home,items,trends", "old routes");
     });
     check("every rendered number is bidi-isolated", function () {
       if (!inApp) return skip("not running inside the app page");
@@ -1457,14 +1501,14 @@
       if (!other) return skip("no other day pill to switch to");
       return kept ? true : "the draft was dropped on a day switch";
     });
-    check("home's day tile opens TODAY, not the last day viewed", function () {
+    check("the diary tab opens TODAY, not the last day viewed", function () {
       // Shipped: #/day fell back to the last pill tapped, so tags landed on Thursday.
       if (!inApp) return skip("not running inside the app page");
       var before = location.hash, dayBefore = view.dayDate;
       view.dayDate = FT.dayRange(FT.todayISO(), 0, 3)[3];
       location.hash = "#/home"; render();
       var tile = document.querySelector('#app [data-goto="day"]');
-      if (!tile) { view.dayDate = dayBefore; location.hash = before; render(); return skip("home has no day tile"); }
+      if (!tile) { view.dayDate = dayBefore; location.hash = before; render(); return skip("home has no diary tab"); }
       tile.click();
       var got = currentDayDate();
       view.dayDate = dayBefore; location.hash = before; render();
@@ -1523,8 +1567,14 @@
          already prints the same heading — so the screen read the title
          twice, once in the fold header and again directly beneath it. */
       if (!inApp) return skip("not running inside the app page");
+      var before = location.hash, foldsBefore = view.folds;
+      location.hash = "#/measure"; render(); view.folds = { how: true }; render();
+      var why = foldTitles();
+      view.folds = foldsBefore; location.hash = before; render();
+      return why;
+      function foldTitles() {
       var folds = document.querySelectorAll("[data-fold]");
-      if (!folds.length) return skip("this route renders no folds");
+      if (!folds.length) return "the measurement screen has no fold";
       var checked = 0;
       for (var i = 0; i < folds.length; i++) {
         var head = folds[i].querySelector(".foldTitle");
@@ -1538,8 +1588,8 @@
             return 'fold "' + title + '" repeats its title inside its body';
         }
       }
-      if (!checked) return skip("every fold on this route is collapsed");
-      return true;
+      return checked ? true : "the fold did not open";
+      }
     });
     check("every picker input is wired, not just type=date", function () {
       /* Both earlier picker fixes were scoped to input[type=date]. The fasting
@@ -1548,15 +1598,19 @@
          start opened no picker at all. Assert by TYPE, so adding a time field
          somewhere cannot silently repeat this. */
       if (!inApp) return skip("not running inside the app page");
-      var els = document.querySelectorAll(
-        "input[type=date],input[type=datetime-local],input[type=time]");
-      if (!els.length) return skip("no picker input on this route");
-      for (var i = 0; i < els.length; i++) {
-        if (typeof els[i].onclick !== "function")
-          return "a " + els[i].type + " input (#" + (els[i].id || "?") +
-                 ") has no click handler; tapping the field will not open the picker";
-      }
-      return true;
+      var before = location.hash, was = [view.showGoalForm, view.showMeasureDate, view.showStartEdit], bad = null, seen = 0;
+      view.showGoalForm = view.showMeasureDate = view.showStartEdit = true;
+      ["home", "measure", "records/goals", "settings"].forEach(function (r) {
+        location.hash = "#/" + r; render();
+        each("input[type=date],input[type=datetime-local],input[type=time]", function (el) {
+          seen++;
+          if (typeof el.onclick !== "function") bad = "a " + el.type + " input (#" + (el.id || "?") +
+            ") has no click handler; tapping the field will not open the picker";
+        });
+      });
+      view.showGoalForm = was[0]; view.showMeasureDate = was[1]; view.showStartEdit = was[2];
+      location.hash = before; render();
+      return bad || (seen >= 3 ? true : "only " + seen + " picker fields were found");
     });
     check("buttons opt out of text selection, so a tap is not eaten", function () {
       /* On Android a tap that lingers over selectable text becomes a text
@@ -1588,14 +1642,13 @@
       if (!inApp) return skip("not running inside the app page");
       if (typeof render !== "function") return skip("render not exposed on this page");
       var before = location.hash;
-      location.hash = "#/tracking";
-      if (typeof view !== "undefined") { view.folds = { goals: true }; view.showGoalForm = true; }
-      render();
+      var formBefore = view.showGoalForm;
+      location.hash = "#/records/goals"; view.showGoalForm = true; render();
       var d = document.querySelector('input[type="date"]');
-      if (!d) { location.hash = before; render(); return skip("no date field rendered on this route"); }
+      if (!d) { view.showGoalForm = formBefore; location.hash = before; render(); return "the new-goal form shows no date field"; }
       var w = d.getBoundingClientRect().width;
       var h = d.getBoundingClientRect().height;
-      location.hash = before; render();
+      view.showGoalForm = formBefore; location.hash = before; render();
       if (w < 120) return "date field is only " + Math.round(w) + "px wide — collapsed";
       return h >= 40 ? true : "date field is only " + Math.round(h) + "px tall — under the tap-target floor";
     });
@@ -1623,13 +1676,25 @@
         return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
       }
       var grounds = ["--surface", "--surface2", "--page"];
-      var inks = ["--text", "--muted", "--dim", "--head", "--link", "--flag", "--accent"];
+      var inks = ["--text", "--muted", "--dim", "--head", "--link", "--flag", "--accent", "--good"];
       var bad = [];
       inks.forEach(function (i) {
         grounds.forEach(function (g) {
           var r = ratio(i, g);
           if (r !== null && r < 4.5) bad.push(i + " on " + g + " = " + r.toFixed(2));
         });
+      });
+      /* Ink on the five stage colours and their tints, white on the item bars. */
+      var pairs = [["--onBtn", "--btn"], ["--onBreaks", "--breaks"], ["--onKeeps", "--keeps"], ["--flag", "--warnBg"]];
+      [0, 1, 2, 3, 4].forEach(function (i) { pairs.push(["--ink", "--st" + i], ["--ink", "--tint" + i]); });
+      pairs.forEach(function (p) {
+        var r = ratio(p[0], p[1]);
+        if (r === null) bad.push(p.join(" on ") + " is not defined");
+        else if (r < 4.5) bad.push(p.join(" on ") + " = " + r.toFixed(2));
+      });
+      ["--cof", "--alc", "--meat", "--glu"].forEach(function (c) {
+        var a = rgb(cs.getPropertyValue(c)), r = a ? 1.05 / (lum(a) + 0.05) : 0;
+        if (r < 4.5) bad.push("white on " + c + " = " + r.toFixed(2));
       });
       var theme = document.documentElement.getAttribute("data-theme") || "auto";
       return bad.length ? theme + " theme fails: " + bad.join("; ") : true;

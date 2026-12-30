@@ -4,7 +4,7 @@
  */
 "use strict";
 
-var APP_VERSION = "3.3.0";
+var APP_VERSION = "4.0.0";
 var LS_KEY = "fasttrack.doc";
 var SCHEMA_VERSION = 6;
 
@@ -668,10 +668,69 @@ function goalOutcome(goal, weights, todayStr) {
 var COMP_MIN_POINTS = 3;
 var COMP_MIN_SPAN_DAYS = 14;
 
+/* A measured value. Waist and thigh can be saved apart, so either may be null,
+   and isFinite(null) is true — it would count a missing waist as 0 cm. */
+function hasCm(v) { return typeof v === "number" && isFinite(v) && v > 0; }
+
+/* On-protocol readings of one measurement ("waistCm" / "thighCm"), oldest first. */
+function measureSeries(measures, key) {
+  return (measures || []).filter(function (m) {
+    return m && m.onProtocol && m.date && hasCm(m[key]);
+  }).sort(function (a, b) { return a.date < b.date ? -1 : 1; })
+    .map(function (m) { return { date: m.date, kg: m[key] }; });
+}
+
+/* The latest on-protocol reading and its change over a week, by date, like
+   weightWeekChange. Tape readings are about weekly, so the fit looks back five
+   weeks and needs three readings over two; below that the change is null. */
+var MEASURE_WINDOW_DAYS = 35;
+var MEASURE_STALE_DAYS = 21;
+function measureWeekChange(measures, key, todayStr) {
+  var pts = measureSeries(measures, key);
+  if (!pts.length) return { date: null, value: null, delta: null };
+  var last = pts[pts.length - 1];
+  var recent = pts.filter(function (p) { return daysBetween(p.date, last.date) <= MEASURE_WINDOW_DAYS; });
+  var delta = null;
+  var fresh = daysBetween(last.date, todayStr || todayISO()) <= MEASURE_STALE_DAYS;
+  if (fresh && recent.length >= 3 && daysBetween(recent[0].date, last.date) >= 14) {
+    var fit = trendFit(recent);
+    if (fit) delta = +(fit.slopePerDay * 7).toFixed(1);
+  }
+  return { date: last.date, value: last.kg, delta: delta };
+}
+
+/* One row per day. Only what was measured is written: a part left out keeps
+   the value that day already had, or stays null. A row that ends up mixing the
+   two is on protocol only if both parts were. */
+function upsertMeasure(measures, date, vals, onProtocol) {
+  var list = (measures || []).filter(function (m) { return m && m.date; });
+  var old = list.filter(function (m) { return m.date === date; })[0] || null;
+  var row = { date: date, waistCm: null, thighCm: null, onProtocol: !!onProtocol };
+  var kept = false;
+  ["waistCm", "thighCm"].forEach(function (k) {
+    if (hasCm(vals[k])) row[k] = +vals[k].toFixed(1);
+    else if (old && hasCm(old[k])) { row[k] = old[k]; kept = true; }
+  });
+  if (kept && !old.onProtocol) row.onProtocol = false;
+  var next = list.filter(function (m) { return m.date !== date; }).concat([row]);
+  next.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  return next;
+}
+
+/* How much of the way to a goal is behind you, 0..1, from the first weigh-in's
+   trend. Null when the goal is not below where it started. */
+function goalProgress(goal, weights, currentKg) {
+  var sm = smoothWeights(weights);
+  if (!goal || !sm.length || !isFinite(currentKg)) return null;
+  var from = sm[0].trend, way = from - goal.targetKg;
+  if (way <= 0) return null;
+  return Math.max(0, Math.min(1, (from - currentKg) / way));
+}
+
 /* Waist trend vs weight trend. Refuses rather than guessing. */
 function compositionSignal(weights, measures) {
   var on = (measures || []).filter(function (m) {
-    return m && m.onProtocol && m.date && isFinite(m.waistCm);
+    return m && m.onProtocol && m.date && hasCm(m.waistCm);
   }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
 
   if (on.length < COMP_MIN_POINTS) {
@@ -1460,7 +1519,7 @@ function intakeObservation(weights, intake) {
 
 var WAIST_JUMP_CM = 3;
 function implausibleWaistDelta(prevWaist, nextWaist) {
-  if (!isFinite(prevWaist) || !isFinite(nextWaist)) return false;
+  if (!hasCm(prevWaist) || !hasCm(nextWaist)) return false;
   return Math.abs(nextWaist - prevWaist) > WAIST_JUMP_CM;
 }
 
@@ -1605,6 +1664,8 @@ window.FT = {
   trendFit: trendFit, loadDoc: loadDoc, saveDoc: saveDoc,
   upsertWeight: upsertWeight, moveWeight: moveWeight, isFutureDate: isFutureDate,
   PACE_STALE_DAYS: PACE_STALE_DAYS, GOAL_EVIDENCE_DAYS: GOAL_EVIDENCE_DAYS,
+  hasCm: hasCm, measureSeries: measureSeries, measureWeekChange: measureWeekChange,
+  upsertMeasure: upsertMeasure, goalProgress: goalProgress, MEASURE_STALE_DAYS: MEASURE_STALE_DAYS,
   weightWeekChange: weightWeekChange, checkFastStart: checkFastStart,
   clampProtocolHours: clampProtocolHours,
   INTAKE_ITEMS: INTAKE_ITEMS, intakeItem: intakeItem, breaksFast: breaksFast,

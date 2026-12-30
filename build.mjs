@@ -1,8 +1,13 @@
 /* Build FastTrack from source into deploy/.
  *
- *   fast-tracker.html ──┬──> deploy/index.html      (scripts inlined)
- *   app.js  ui.js       ├──> deploy/fasttrack.html  (standalone, one file)
- *   selftest.js         └──> deploy/{sw.js,assets/*}
+ *   fast-tracker.html ──┬──> deploy/index.html      (+ app.js, ui.js, selftest.js)
+ *   app.js  ui/*.js     ├──> deploy/fasttrack.html  (standalone, one file)
+ *   ui/styles.css       └──> deploy/{sw.js,assets/*}
+ *   selftest.js
+ *
+ * The screens are separate files in ui/ and ship as one ui.js, joined in the
+ * order the shell lists them. The styles go into the page itself, so it never
+ * shows before they arrive.
  *
  * Nothing in deploy/ is edited by hand and nothing there is committed —
  * Vercel runs this on every deploy, so a stale build is impossible.
@@ -18,12 +23,32 @@ const SRC = "fast-tracker.html";
 const OUT = "deploy";
 const SCRIPTS = ["app.js", "ui.js", "selftest.js"];
 
-const shell = readFileSync(SRC, "utf8");
-const sources = Object.fromEntries(SCRIPTS.map((f) => [f, readFileSync(f, "utf8")]));
+const source = readFileSync(SRC, "utf8");
+
+/* The shell's own script tags are the list of screens; a file in ui/ that no
+   tag loads would work nowhere, so that stops the build. */
+const uiTags = [...source.matchAll(/<script src="(ui\/[^"]+\.js)"><\/script>\n?/g)];
+const uiFiles = uiTags.map((m) => m[1]);
+for (const f of readdirSync("ui").filter((f) => f.endsWith(".js"))) {
+  if (!uiFiles.includes(`ui/${f}`)) throw new Error(`the shell does not load ui/${f}`);
+}
+
+const parts = Object.fromEntries(["app.js", ...uiFiles, "selftest.js"].map((f) => [f, readFileSync(f, "utf8")]));
+const sources = {
+  "app.js": parts["app.js"],
+  "ui.js": uiFiles.map((f) => parts[f]).join("\n"),
+  "selftest.js": parts["selftest.js"],
+};
+
+const cssTag = '<link rel="stylesheet" href="ui/styles.css" />';
+if (!source.includes(cssTag)) throw new Error("the shell is missing the ui/styles.css link");
+const css = readFileSync("ui/styles.css", "utf8");
+let shell = source.replace(cssTag, () => `<style>\n${css}</style>`);
+uiTags.forEach((m, i) => { shell = shell.replace(m[0], i ? "" : '<script src="ui.js"></script>\n'); });
 
 /* Fail loudly rather than shipping a broken app. A syntax error in any
    source file must stop the build, not reach the phone. */
-for (const [name, code] of Object.entries(sources)) {
+for (const [name, code] of [...Object.entries(parts), ["ui.js", sources["ui.js"]]]) {
   try { new Function(code); }
   catch (e) { throw new Error(`syntax error in ${name}: ${e.message}`); }
 }
@@ -55,7 +80,7 @@ let standalone = shell;
 for (const f of SCRIPTS) {
   const tag = `<script src="${f}"></script>`;
   if (!standalone.includes(tag)) throw new Error(`shell is missing the ${f} script tag`);
-  standalone = standalone.replace(tag, `<script>\n${sources[f]}\n</script>`);
+  standalone = standalone.replace(tag, () => `<script>\n${sources[f]}\n</script>`);
 }
 // no service worker and no separate manifest in a file:// build
 standalone = standalone
@@ -74,7 +99,11 @@ for (const [name, val] of [["fasting", "1"], ["behind", "behind"], ["empty", "em
     `<script>window.__DEMO="${val}";</script>\n<script src="app.js"></script>`
   );
   writeFileSync(join(OUT, `demo-${name}.html`), html);
-  writeFileSync(`demo-${name}.html`, html);
+  /* The root copy runs beside the source files, not beside deploy/ui.js. */
+  writeFileSync(`demo-${name}.html`, source.replace(
+    '<script src="app.js"></script>',
+    `<script>window.__DEMO="${val}";</script>\n<script src="app.js"></script>`
+  ));
 }
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + "kb";
